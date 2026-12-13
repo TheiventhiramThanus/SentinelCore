@@ -17,7 +17,7 @@ import { Line, Bar, Doughnut } from "react-chartjs-2";
 import { FlaskConical, Target, ShieldAlert, Timer, Activity, Send } from "lucide-react";
 import { AppShell } from "@/components/sc/app-shell";
 import { useSystem } from "@/components/sc/system-context";
-import { PageHeader, Panel, DemoBadge, Pill } from "@/components/sc/ui-bits";
+import { PageHeader, Panel, Pill } from "@/components/sc/ui-bits";
 import { Skeleton } from "@/components/ui/skeleton";
 import { analyticsService } from "@/lib/api/services";
 import type { AnalyticsSummary } from "@/lib/api/analytics";
@@ -78,6 +78,7 @@ function AnalyticsPage() {
   const hourly = liveData ? liveData.hourlyAlerts : demoHourly;
   const delivery = liveData?.delivery ?? demoDelivery;
   const evalMetrics = liveData?.evaluation ?? demoEval;
+  const hasEvaluation = Boolean(liveData?.evaluation);
 
   const totalKnown = daily.reduce((acc, d) => acc + d.known, 0);
   const totalUnknown = daily.reduce((acc, d) => acc + d.unknown, 0);
@@ -183,13 +184,18 @@ function AnalyticsPage() {
       <PageHeader
         title="Security Analytics"
         description="Operational detection metrics from local SQLite logs alongside labelled AI evaluation benchmarks."
-        actions={backendOnline ? <Pill t="success">Live SQLite Telemetry</Pill> : <DemoBadge />}
+        actions={
+          <Pill t={backendOnline ? "success" : "neutral"}>
+            {backendOnline ? "Live SQLite Telemetry" : "Backend Offline"}
+          </Pill>
+        }
       />
 
       <div className="mb-3 flex items-center gap-2">
         <Activity className="size-4 text-primary" />
         <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-          Operational Statistics ({backendOnline ? "Live Local SQLite Database" : "Demo Data"})
+          Operational Statistics (
+          {backendOnline ? "Live Local SQLite Database" : "Waiting for Local Backend"})
         </h2>
       </div>
 
@@ -295,11 +301,17 @@ function AnalyticsPage() {
       </div>
 
       <div className="mb-4 rounded-xl border border-primary/20 bg-accent/60 p-3.5 text-xs text-foreground">
-        <strong>Evaluation provenance:</strong> Metrics below come from{" "}
-        <span className="font-medium">{evalMetrics.datasetLabel}</span> evaluated with{" "}
-        <span className="font-mono">{evalMetrics.model}</span>
-        {evalMetrics.evaluatedAt ? ` on ${evalMetrics.evaluatedAt}` : ""}. They are kept distinct
-        from operational household statistics above.
+        <strong>Evaluation provenance:</strong>{" "}
+        {hasEvaluation ? (
+          <>
+            Metrics below come from <span className="font-medium">{evalMetrics.datasetLabel}</span>{" "}
+            evaluated with <span className="font-mono">{evalMetrics.model}</span>
+            {evalMetrics.evaluatedAt ? ` on ${evalMetrics.evaluatedAt}` : ""}. They are kept
+            distinct from operational household statistics above.
+          </>
+        ) : (
+          "Connect the local Python Flask backend to load verified evaluation benchmark metrics."
+        )}
       </div>
 
       <div className="grid gap-4 sm:grid-cols-3">
@@ -311,11 +323,12 @@ function AnalyticsPage() {
             </span>
           </div>
           <p className="mt-2 text-3xl font-bold tabular-nums">
-            {evalMetrics.recognitionAccuracyPct}%
+            {hasEvaluation ? `${evalMetrics.recognitionAccuracyPct}%` : "—"}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            TPR: {evalMetrics.truePositiveRatePct ?? demoEval.truePositiveRatePct}% on labelled test
-            set
+            {hasEvaluation
+              ? `TPR: ${evalMetrics.truePositiveRatePct ?? 0}% on labelled test set`
+              : "No evaluation data loaded"}
           </p>
         </div>
 
@@ -326,10 +339,13 @@ function AnalyticsPage() {
               <ShieldAlert className="size-4" />
             </span>
           </div>
-          <p className="mt-2 text-3xl font-bold tabular-nums">{evalMetrics.falseAlarmRatePct}%</p>
+          <p className="mt-2 text-3xl font-bold tabular-nums">
+            {hasEvaluation ? `${evalMetrics.falseAlarmRatePct}%` : "—"}
+          </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            FRR: {evalMetrics.falseRejectRatePct ?? demoEval.falseRejectRatePct}% across verified
-            trials
+            {hasEvaluation
+              ? `FRR: ${evalMetrics.falseRejectRatePct ?? 0}% across verified trials`
+              : "No evaluation data loaded"}
           </p>
         </div>
 
@@ -340,9 +356,13 @@ function AnalyticsPage() {
               <Timer className="size-4" />
             </span>
           </div>
-          <p className="mt-2 text-3xl font-bold tabular-nums">{evalMetrics.avgResponseTimeMs} ms</p>
+          <p className="mt-2 text-3xl font-bold tabular-nums">
+            {hasEvaluation ? `${evalMetrics.avgResponseTimeMs} ms` : "—"}
+          </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Local CPU inference (OpenCV + DeepFace)
+            {hasEvaluation
+              ? "Local CPU inference (OpenCV + DeepFace)"
+              : "Connect backend to measure"}
           </p>
         </div>
       </div>

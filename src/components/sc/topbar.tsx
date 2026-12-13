@@ -24,7 +24,6 @@ import {
 import { Pill } from "./ui-bits";
 import { useSystem } from "./system-context";
 import { authService } from "@/lib/api/services";
-import { notifications } from "@/lib/demo-data";
 
 export function Topbar({ title }: { title: string }) {
   const {
@@ -45,9 +44,7 @@ export function Topbar({ title }: { title: string }) {
     return () => clearInterval(t);
   }, []);
 
-  const unread = backendOnline
-    ? (overview?.stats.alertsToday ?? 0)
-    : notifications.filter((n) => n.level === "alert").length;
+  const unread = backendOnline ? (overview?.stats.alertsToday ?? 0) : 0;
   const pendingQueue = overview?.stats.pendingQueueCount ?? 0;
 
   return (
@@ -82,9 +79,9 @@ export function Topbar({ title }: { title: string }) {
           </Pill>
         )}
 
-        <Pill t={backendOnline ? "success" : "warning"}>
+        <Pill t={backendOnline ? "success" : "neutral"}>
           <HardDrive className="size-3.5" />
-          {backendOnline ? "Local Engine: Online" : "Local Engine: Demo"}
+          {backendOnline ? "Local Engine: Online" : "Local Engine: Offline"}
         </Pill>
 
         {internetOnline ? (

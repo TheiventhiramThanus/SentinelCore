@@ -18,14 +18,9 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/sc/app-shell";
 import { CameraFeed } from "@/components/sc/camera-feed";
 import { useSystem } from "@/components/sc/system-context";
-import { PageHeader, Panel, DemoBadge, DetectionPill, Dot, Pill } from "@/components/sc/ui-bits";
+import { PageHeader, Panel, DetectionPill, Dot, Pill } from "@/components/sc/ui-bits";
 import { Button } from "@/components/ui/button";
-import {
-  initialMembers,
-  recentMonitorDetections,
-  type Detection,
-  type Member,
-} from "@/lib/demo-data";
+import type { Detection, Member } from "@/lib/demo-data";
 import { membersService, recognitionService } from "@/lib/api/services";
 import type { RecognitionStatus } from "@/lib/api/recognition";
 import { pageHead } from "@/lib/seo";
@@ -43,13 +38,6 @@ function formatDuration(totalSeconds: number): string {
   return [hrs, mins, secs].map((v) => String(v).padStart(2, "0")).join(":");
 }
 
-const stateButtons: { value: Detection; label: string }[] = [
-  { value: "known", label: "Known Member" },
-  { value: "unknown", label: "Unknown Person" },
-  { value: "uncertain", label: "Uncertain" },
-  { value: "none", label: "No Face" },
-];
-
 function LiveMonitorPage() {
   const {
     armed,
@@ -65,32 +53,30 @@ function LiveMonitorPage() {
     overview,
     liveDetection,
   } = useSystem();
-  const [previewState, setPreviewState] = useState<Detection | undefined>(undefined);
   const [recStatus, setRecStatus] = useState<RecognitionStatus | null>(null);
-  const [enrolledMembers, setEnrolledMembers] = useState<Member[]>(initialMembers);
+  const [enrolledMembers, setEnrolledMembers] = useState<Member[]>([]);
 
   useEffect(() => {
-    if (!backendOnline) return;
+    if (!backendOnline) {
+      setRecStatus(null);
+      setEnrolledMembers([]);
+      return;
+    }
     void recognitionService
       .status()
       .then(setRecStatus)
       .catch(() => undefined);
     void membersService
       .list()
-      .then((list) => {
-        if (list.length > 0) setEnrolledMembers(list);
-      })
+      .then(setEnrolledMembers)
       .catch(() => undefined);
   }, [backendOnline]);
 
-  const effectiveState: Detection =
-    previewState ??
-    (backendOnline && liveDetection ? liveDetection.state : backendOnline ? "none" : "known");
+  const effectiveState: Detection = backendOnline && liveDetection ? liveDetection.state : "none";
 
-  const matchedMember =
-    (liveDetection?.memberId
-      ? enrolledMembers.find((m) => m.id === liveDetection.memberId)
-      : undefined) ?? enrolledMembers[0];
+  const matchedMember = liveDetection?.memberId
+    ? enrolledMembers.find((m) => m.id === liveDetection.memberId)
+    : undefined;
 
   const recentList =
     backendOnline && overview
@@ -109,42 +95,30 @@ function LiveMonitorPage() {
           confidence: e.confidence,
           camera: e.camera,
         }))
-      : recentMonitorDetections;
+      : [];
 
   return (
     <AppShell title="Live Monitor">
       <PageHeader
         title="Live Monitor"
         description="Full-size real-time laptop webcam monitoring, OpenCV + DeepFace facial overlays and local alarm controls."
-        actions={backendOnline ? <Pill t="success">Live AI Pipeline</Pill> : <DemoBadge />}
+        actions={
+          <Pill t={backendOnline ? "success" : "neutral"}>
+            {backendOnline ? "Live AI Pipeline" : "Backend Offline"}
+          </Pill>
+        }
       />
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 shadow-xs">
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Dot t={backendOnline ? "success" : "neutral"} live={monitoring && backendOnline} />
           <span className="font-medium text-foreground">
-            {backendOnline ? "Detection state override (optional):" : "Detection state preview:"}
+            {backendOnline
+              ? monitoring
+                ? "Streaming frames to local OpenCV + DeepFace engine"
+                : "Local AI engine connected — press Start Monitoring"
+              : "Connect the local Python Flask backend to enable live facial recognition"}
           </span>
-          {backendOnline && (
-            <Button
-              size="sm"
-              variant={previewState === undefined ? "default" : "outline"}
-              className="h-7 px-2.5 text-xs"
-              onClick={() => setPreviewState(undefined)}
-            >
-              Live AI Stream
-            </Button>
-          )}
-          {stateButtons.map((btn) => (
-            <Button
-              key={btn.value}
-              size="sm"
-              variant={previewState === btn.value ? "default" : "outline"}
-              className="h-7 px-2.5 text-xs"
-              onClick={() => setPreviewState(btn.value)}
-            >
-              {btn.label}
-            </Button>
-          ))}
         </div>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <Clock className="size-3.5 text-primary" />
@@ -157,7 +131,7 @@ function LiveMonitorPage() {
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]">
         <div className="space-y-4">
-          <CameraFeed tall {...(previewState ? { previewState } : {})} />
+          <CameraFeed tall />
 
           <div className="grid gap-4 sm:grid-cols-2">
             <Panel title="Camera Connection Status">
@@ -177,7 +151,7 @@ function LiveMonitorPage() {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">Local Flask API</span>
-                  <Pill t={backendOnline ? "success" : "warning"}>
+                  <Pill t={backendOnline ? "success" : "neutral"}>
                     {backendOnline ? "Connected" : "Not connected"}
                   </Pill>
                 </div>
@@ -194,16 +168,14 @@ function LiveMonitorPage() {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">Configured Model</span>
-                  <span className="font-mono text-xs font-medium">
-                    {recStatus?.model ?? "Facenet512"}
-                  </span>
+                  <span className="font-mono text-xs font-medium">{recStatus?.model ?? "—"}</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">Engine State</span>
                   <Pill t={backendOnline ? "success" : "neutral"}>
                     {backendOnline
                       ? `Online (${liveDetection?.latencyMs ?? recStatus?.avgLatencyMs ?? 0} ms)`
-                      : "Offline (Demo overlay)"}
+                      : "Offline"}
                   </Pill>
                 </div>
               </div>
@@ -231,7 +203,7 @@ function LiveMonitorPage() {
                   <div className="rounded-lg bg-muted/60 p-2.5">
                     <dt className="text-muted-foreground">Confidence</dt>
                     <dd className="mt-0.5 font-semibold text-success">
-                      {liveDetection?.confidence ?? 96}%
+                      {liveDetection?.confidence ?? 0}%
                     </dd>
                   </div>
                   <div className="rounded-lg bg-muted/60 p-2.5">
@@ -259,26 +231,24 @@ function LiveMonitorPage() {
                       Confirmed unfamiliar individual
                     </p>
                     <p className="mt-1 text-muted-foreground">
-                      Confidence below household threshold ({liveDetection?.confidence ?? 41}%).
+                      Confidence below household threshold ({liveDetection?.confidence ?? 0}%).
                       Local alarm and evidence snapshot trigger automatically when armed.
                     </p>
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    className="flex-1"
-                    disabled={!alarmActive && backendOnline}
-                    onClick={() => {
-                      void silenceAlarm();
-                      toast.success("Local alarm silenced");
-                    }}
-                  >
-                    <BellOff className="size-4" />
-                    Silence alarm
-                  </Button>
-                </div>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  className="w-full"
+                  disabled={!alarmActive}
+                  onClick={() => {
+                    void silenceAlarm();
+                    toast.success("Local alarm silenced");
+                  }}
+                >
+                  <BellOff className="size-4" />
+                  Silence alarm
+                </Button>
               </div>
             )}
 
@@ -287,7 +257,7 @@ function LiveMonitorPage() {
                 <HelpCircle className="mt-0.5 size-5 shrink-0 text-warning-foreground" />
                 <div className="text-xs">
                   <p className="font-semibold text-warning-foreground">
-                    Uncertain recognition ({liveDetection?.confidence ?? 63}%)
+                    Uncertain recognition ({liveDetection?.confidence ?? 0}%)
                   </p>
                   <p className="mt-1 text-muted-foreground">
                     Partial face angle or low lighting detected. Holding confirmation window before
@@ -303,7 +273,9 @@ function LiveMonitorPage() {
                 <div className="text-xs">
                   <p className="font-semibold text-foreground">No face detected in frame</p>
                   <p className="mt-1 text-muted-foreground">
-                    Camera is idle or scanning background without a frontal face.
+                    {backendOnline
+                      ? "Camera is idle or scanning background without a frontal face."
+                      : "Start your local Flask backend to run real-time detection."}
                   </p>
                 </div>
               </div>
@@ -339,7 +311,11 @@ function LiveMonitorPage() {
 
           <Panel
             title="Recent Detection History"
-            action={backendOnline ? <Pill t="info">SQLite</Pill> : <DemoBadge />}
+            action={
+              <Pill t={backendOnline ? "info" : "neutral"}>
+                {backendOnline ? "SQLite" : "Offline"}
+              </Pill>
+            }
           >
             {recentList.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">

@@ -13,7 +13,7 @@ import {
 import { toast } from "sonner";
 import { AppShell } from "@/components/sc/app-shell";
 import { useSystem } from "@/components/sc/system-context";
-import { PageHeader, DemoBadge, SyncPill, Dot, Pill, EmptyState } from "@/components/sc/ui-bits";
+import { PageHeader, SyncPill, Dot, Pill, EmptyState } from "@/components/sc/ui-bits";
 import { Button } from "@/components/ui/button";
 import { initialNotifications, type NotificationItem } from "@/lib/demo-data";
 import { eventsService, notificationsService } from "@/lib/api/services";
@@ -115,7 +115,9 @@ function NotificationsPage() {
         description="Independent Firebase Cloud Firestore synchronisation and n8n / Telegram alert delivery with duplicate prevention."
         actions={
           <>
-            {backendOnline ? <Pill t="success">Live SQLite Queue</Pill> : <DemoBadge />}
+            <Pill t={backendOnline ? "success" : "neutral"}>
+              {backendOnline ? "Live SQLite Queue" : "Backend Offline"}
+            </Pill>
             {backendOnline && (
               <Button
                 variant="outline"

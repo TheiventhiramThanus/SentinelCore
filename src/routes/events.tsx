@@ -13,14 +13,7 @@ import {
 import { toast } from "sonner";
 import { AppShell } from "@/components/sc/app-shell";
 import { useSystem } from "@/components/sc/system-context";
-import {
-  PageHeader,
-  DemoBadge,
-  DetectionPill,
-  SyncPill,
-  Pill,
-  EmptyState,
-} from "@/components/sc/ui-bits";
+import { PageHeader, DetectionPill, SyncPill, Pill, EmptyState } from "@/components/sc/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -166,7 +159,9 @@ function EventLogsPage() {
         description="Searchable SQLite history of facial detections, alarm activations, local evidence and independent Firebase / Telegram statuses."
         actions={
           <>
-            {backendOnline ? <Pill t="success">Live SQLite Logs</Pill> : <DemoBadge />}
+            <Pill t={backendOnline ? "success" : "neutral"}>
+              {backendOnline ? "Live SQLite Logs" : "Backend Offline"}
+            </Pill>
             <Button
               variant="outline"
               onClick={() => downloadEventsCsv(filtered)}

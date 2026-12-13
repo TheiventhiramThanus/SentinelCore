@@ -4,7 +4,7 @@ import { Maximize2, Download, Trash2, HardDrive, Calendar, Camera } from "lucide
 import { toast } from "sonner";
 import { AppShell } from "@/components/sc/app-shell";
 import { useSystem } from "@/components/sc/system-context";
-import { PageHeader, DemoBadge, DetectionPill, Pill, EmptyState } from "@/components/sc/ui-bits";
+import { PageHeader, DetectionPill, Pill, EmptyState } from "@/components/sc/ui-bits";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -127,7 +127,11 @@ function EvidenceGalleryPage() {
       <PageHeader
         title="Evidence Gallery"
         description="Locally archived intrusion photographs (stored strictly on local disk for privacy — never uploaded to Firebase)."
-        actions={backendOnline ? <Pill t="success">Local Disk Storage</Pill> : <DemoBadge />}
+        actions={
+          <Pill t={backendOnline ? "success" : "neutral"}>
+            {backendOnline ? "Local Disk Storage" : "Backend Offline"}
+          </Pill>
+        }
       />
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-xs shadow-xs">

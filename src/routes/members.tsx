@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/sc/app-shell";
 import { AddMemberModal } from "@/components/sc/add-member-modal";
 import { useSystem } from "@/components/sc/system-context";
-import { PageHeader, DemoBadge, Pill, EmptyState } from "@/components/sc/ui-bits";
+import { PageHeader, Pill, EmptyState } from "@/components/sc/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -139,7 +139,9 @@ function FamilyMembersPage() {
         description="Manage locally registered household profiles and facial recognition enrollment (photos and embeddings stay strictly on this device)."
         actions={
           <>
-            {backendOnline ? <Pill t="success">SQLite Local Roster</Pill> : <DemoBadge />}
+            <Pill t={backendOnline ? "success" : "neutral"}>
+              {backendOnline ? "SQLite Local Roster" : "Backend Offline"}
+            </Pill>
             <Button onClick={() => setAddOpen(true)}>
               <UserPlus className="size-4" />
               Add Member

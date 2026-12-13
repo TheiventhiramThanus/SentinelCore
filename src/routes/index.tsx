@@ -1,11 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Users, UserCheck, UserX, Siren, ArrowRight, CheckCircle2 } from "lucide-react";
+import { Users, UserCheck, UserX, Siren, ArrowRight, CheckCircle2, WifiOff } from "lucide-react";
 import { AppShell } from "@/components/sc/app-shell";
 import { CameraFeed } from "@/components/sc/camera-feed";
 import { useSystem } from "@/components/sc/system-context";
-import { Panel, Ring, Dot, DemoBadge, Pill, type Tone } from "@/components/sc/ui-bits";
+import { Panel, Ring, Dot, Pill, type Tone } from "@/components/sc/ui-bits";
 import { Button } from "@/components/ui/button";
-import { members } from "@/lib/demo-data";
 import { pageHead } from "@/lib/seo";
 
 export const Route = createFileRoute("/")({
@@ -13,24 +12,14 @@ export const Route = createFileRoute("/")({
   component: Dashboard,
 });
 
-const demoAlerts: { id: string; text: string; time: string; t: Tone }[] = [
-  { id: "a1", text: "Unknown face detected — Front Door", time: "09:12:44", t: "danger" },
-  { id: "a2", text: "Alarm activated (local siren)", time: "09:12:46", t: "danger" },
-  { id: "a3", text: "Evidence captured · IMG-0001", time: "09:12:47", t: "info" },
-  { id: "a4", text: "Telegram alert queued (offline)", time: "09:12:48", t: "warning" },
-  { id: "a5", text: "Firebase sync completed · 4 events", time: "09:15:02", t: "success" },
-  { id: "a6", text: "Priya Sharma recognised", time: "09:05:10", t: "success" },
-  { id: "a7", text: "Uncertain recognition — review", time: "08:51:33", t: "warning" },
-];
-
 const fallbackHealth: { name: string; state: string; tone: Tone }[] = [
   { name: "Camera connection", state: "Not connected", tone: "neutral" },
   { name: "Local AI recognition engine", state: "Not connected", tone: "neutral" },
   { name: "SQLite database", state: "Not connected", tone: "neutral" },
   { name: "Evidence storage", state: "Not connected", tone: "neutral" },
-  { name: "Firebase connection", state: "Not configured", tone: "warning" },
-  { name: "n8n automation", state: "Not configured", tone: "warning" },
-  { name: "Telegram notification service", state: "Not configured", tone: "warning" },
+  { name: "Firebase connection", state: "Waiting for backend", tone: "neutral" },
+  { name: "n8n automation", state: "Waiting for backend", tone: "neutral" },
+  { name: "Telegram notification service", state: "Waiting for backend", tone: "neutral" },
 ];
 
 function Dashboard() {
@@ -39,33 +28,33 @@ function Dashboard() {
   const stats = [
     {
       label: "Registered Members",
-      value: backendOnline ? (overview?.stats.registeredMembers ?? 0) : members.length,
+      value: backendOnline ? (overview?.stats.registeredMembers ?? 0) : 0,
       sub: backendOnline
         ? `${overview?.stats.enrolledMembers ?? 0} fully enrolled in SQLite`
-        : "4 fully enrolled",
+        : "Connect local backend to load",
       icon: Users,
       t: "text-primary bg-accent",
     },
     {
       label: "Known Face Detections",
-      value: backendOnline ? (overview?.stats.knownToday ?? 0) : 128,
-      sub: "Today, since 00:00",
+      value: backendOnline ? (overview?.stats.knownToday ?? 0) : 0,
+      sub: backendOnline ? "Today, since 00:00" : "No live detections",
       icon: UserCheck,
       t: "text-success bg-success/10",
     },
     {
       label: "Unknown Face Detections",
-      value: backendOnline ? (overview?.stats.unknownToday ?? 0) : 3,
-      sub: backendOnline ? "Confirmed local intrusions today" : "2 confirmed intrusions",
+      value: backendOnline ? (overview?.stats.unknownToday ?? 0) : 0,
+      sub: backendOnline ? "Confirmed local intrusions today" : "No live intrusions",
       icon: UserX,
       t: "text-destructive bg-destructive/10",
     },
     {
       label: "Today's Security Alerts",
-      value: backendOnline ? (overview?.stats.alertsToday ?? 0) : 5,
+      value: backendOnline ? (overview?.stats.alertsToday ?? 0) : 0,
       sub: backendOnline
         ? `${overview?.stats.pendingQueueCount ?? 0} in offline sync queue`
-        : "1 awaiting review",
+        : "Backend not connected",
       icon: Siren,
       t: "text-warning bg-warning/15",
     },
@@ -97,14 +86,14 @@ function Dashboard() {
             t: tone,
           };
         })
-      : demoAlerts;
+      : [];
 
   const perf = overview?.performance;
   const healthRows = backendOnline && overview ? overview.health : fallbackHealth;
 
   return (
     <AppShell title="Dashboard">
-      <div className="mb-4 flex items-center gap-2 text-sm text-muted-foreground">
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         {backendOnline ? (
           <>
             <Pill t="success">
@@ -118,10 +107,13 @@ function Dashboard() {
           </>
         ) : (
           <>
-            <DemoBadge />
+            <Pill t="neutral">
+              <WifiOff className="size-3.5" />
+              Backend Not Connected
+            </Pill>
             <span>
-              Figures below are sample values until the local Flask service (`python
-              run_backend.py`) is started.
+              Start the local Flask service (<code>python run_backend.py</code>) or configure{" "}
+              <code>VITE_SENTINEL_API_URL</code> to view live security data.
             </span>
           </>
         )}
@@ -150,8 +142,9 @@ function Dashboard() {
         <Panel title="Recent Security Alerts" className="flex flex-col">
           {liveAlerts.length === 0 ? (
             <p className="flex-1 py-8 text-center text-xs text-muted-foreground">
-              No security events recorded in local SQLite yet. Start webcam monitoring to detect
-              faces.
+              {backendOnline
+                ? "No security events recorded in local SQLite yet. Start webcam monitoring to detect faces."
+                : "No live alerts available. Connect the local SentinelCore backend to stream real-time events."}
             </p>
           ) : (
             <ul className="flex-1 space-y-3">
@@ -180,30 +173,34 @@ function Dashboard() {
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <Panel
           title="System Performance"
-          action={backendOnline ? <Pill t="success">Live Host</Pill> : <DemoBadge />}
+          action={
+            <Pill t={backendOnline ? "success" : "neutral"}>
+              {backendOnline ? "Live Host" : "Offline"}
+            </Pill>
+          }
         >
           <div className="grid grid-cols-2 gap-6 sm:grid-cols-4">
             <Ring
-              value={backendOnline && perf ? perf.cpuPct : 34}
+              value={backendOnline && perf ? perf.cpuPct : 0}
               label="CPU Usage"
-              sub={backendOnline && perf ? perf.cpuSub : "4 cores"}
+              sub={backendOnline && perf ? perf.cpuSub : "Unavailable"}
             />
             <Ring
-              value={backendOnline && perf ? perf.memoryPct : 58}
+              value={backendOnline && perf ? perf.memoryPct : 0}
               label="Memory"
-              sub={backendOnline && perf ? perf.memorySub : "4.6 / 8 GB"}
+              sub={backendOnline && perf ? perf.memorySub : "Unavailable"}
               t="success"
             />
             <Ring
-              value={backendOnline && perf ? perf.storagePct : 72}
+              value={backendOnline && perf ? perf.storagePct : 0}
               label="Local Storage"
-              sub={backendOnline && perf ? perf.storageSub : "72 / 100 GB"}
+              sub={backendOnline && perf ? perf.storageSub : "Unavailable"}
               t="warning"
             />
             <Ring
-              value={backendOnline && perf ? perf.networkPct : 96}
+              value={backendOnline && perf ? perf.networkPct : 0}
               label="Network"
-              sub={backendOnline && perf ? perf.networkSub : "LAN stable"}
+              sub={backendOnline && perf ? perf.networkSub : "Unavailable"}
               t={backendOnline && perf && perf.networkPct < 50 ? "warning" : "success"}
             />
           </div>

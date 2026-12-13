@@ -14,7 +14,7 @@ import {
 import { toast } from "sonner";
 import { AppShell } from "@/components/sc/app-shell";
 import { useSystem } from "@/components/sc/system-context";
-import { PageHeader, Panel, DemoBadge, Pill } from "@/components/sc/ui-bits";
+import { PageHeader, Panel, Pill } from "@/components/sc/ui-bits";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -159,7 +159,9 @@ function SettingsPage() {
         description="Configure local camera monitoring, DeepFace AI thresholds, alarms, storage retention and integrations."
         actions={
           <>
-            {backendOnline ? <Pill t="success">Live SQLite Config</Pill> : <DemoBadge />}
+            <Pill t={backendOnline ? "success" : "neutral"}>
+              {backendOnline ? "Live SQLite Config" : "Backend Offline"}
+            </Pill>
             <Button disabled={saving} onClick={() => void handleSaveAll()}>
               <Save className="size-4" />
               {saving ? "Saving..." : "Save Changes"}

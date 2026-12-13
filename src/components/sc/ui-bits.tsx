@@ -48,8 +48,8 @@ export function PageHeader({
 
 export function DemoBadge() {
   return (
-    <span className="rounded-md border border-warning/40 bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning-foreground">
-      Demo data
+    <span className="rounded-md border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+      Backend offline
     </span>
   );
 }

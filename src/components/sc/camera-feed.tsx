@@ -49,77 +49,7 @@ const toneForState: Record<Detection, { borderClass: string; badgeClass: string 
   },
 };
 
-// Clearly labelled demonstration bounding boxes — used only when the local Flask AI engine is offline.
-const overlayByState: Record<Detection, OverlayBox[]> = {
-  known: [
-    {
-      x: 34,
-      y: 20,
-      w: 24,
-      h: 42,
-      label: "Rahul Sharma · 96%",
-      ...toneForState.known,
-    },
-  ],
-  unknown: [
-    {
-      x: 42,
-      y: 22,
-      w: 24,
-      h: 40,
-      label: "Unknown Individual · 41%",
-      ...toneForState.unknown,
-    },
-  ],
-  uncertain: [
-    {
-      x: 38,
-      y: 24,
-      w: 22,
-      h: 38,
-      label: "Uncertain Match · 63%",
-      ...toneForState.uncertain,
-    },
-  ],
-  none: [],
-};
-
-const defaultMultiBoxes: OverlayBox[] = [
-  {
-    x: 18,
-    y: 22,
-    w: 18,
-    h: 34,
-    label: "Rahul Sharma · 96%",
-    ...toneForState.known,
-  },
-  {
-    x: 54,
-    y: 25,
-    w: 17,
-    h: 31,
-    label: "Unknown · 41%",
-    ...toneForState.unknown,
-  },
-  {
-    x: 76,
-    y: 29,
-    w: 15,
-    h: 26,
-    label: "Uncertain · 63%",
-    ...toneForState.uncertain,
-  },
-];
-
-export function CameraFeed({
-  tall,
-  previewState,
-  showDemoOverlayWhenStopped = true,
-}: {
-  tall?: boolean;
-  previewState?: Detection;
-  showDemoOverlayWhenStopped?: boolean;
-}) {
+export function CameraFeed({ tall }: { tall?: boolean }) {
   const {
     armed,
     setArmed,
@@ -222,15 +152,9 @@ export function CameraFeed({
         label: b.label,
         ...toneForState[b.state],
       }))
-    : backendOnline && !previewState
-      ? []
-      : previewState
-        ? overlayByState[previewState]
-        : defaultMultiBoxes;
+    : [];
 
-  const activeState: Detection = usingRealAi
-    ? liveDetection.state
-    : (previewState ?? (backendOnline ? "none" : "known"));
+  const activeState: Detection = usingRealAi ? liveDetection.state : "none";
 
   const recognisedText = usingRealAi
     ? liveDetection.state === "known"
@@ -240,18 +164,11 @@ export function CameraFeed({
         : liveDetection.state === "uncertain"
           ? `Uncertain Match (${liveDetection.confidence ?? 0}%)`
           : "No Face in Frame"
-    : activeState === "known"
-      ? "Rahul Sharma (Demo)"
-      : activeState === "unknown"
-        ? "Unfamiliar Individual"
-        : activeState === "uncertain"
-          ? "Uncertain Recognition"
-          : "No Face Detected";
+    : backendOnline
+      ? "Waiting for camera frame"
+      : "Local AI engine not connected";
 
-  const showBoxes =
-    usingRealAi ||
-    (!backendOnline && (monitoring || showDemoOverlayWhenStopped)) ||
-    Boolean(previewState);
+  const showBoxes = usingRealAi && boxes.length > 0;
 
   return (
     <div ref={wrap} className="flex flex-col overflow-hidden rounded-xl border bg-card shadow-xs">
@@ -331,8 +248,8 @@ export function CameraFeed({
               : "Local Flask AI Ready"}
           </div>
         ) : (
-          <div className="absolute bottom-3 right-3 rounded-md bg-warning px-2 py-1 text-[11px] font-semibold text-warning-foreground">
-            Demo overlay · Local AI engine offline
+          <div className="absolute bottom-3 right-3 rounded-md bg-muted px-2 py-1 text-[11px] font-semibold text-foreground">
+            Local AI engine offline
           </div>
         )}
       </div>
