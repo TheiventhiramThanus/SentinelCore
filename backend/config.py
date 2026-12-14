@@ -69,7 +69,7 @@ def load_config(data_dir_override: Path | None = None) -> AppConfig:
 
     cors_raw = os.environ.get(
         "SENTINEL_CORS_ORIGINS",
-        "http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173",
+        "http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173,https://sentinelcore-security.netlify.app",
     )
     cors_origins = [origin.strip() for origin in cors_raw.split(",") if origin.strip()]
 
