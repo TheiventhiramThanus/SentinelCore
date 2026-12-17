@@ -453,6 +453,11 @@ class SentinelDatabase:
                 "UPDATE members SET name = ?, relationship = ?, notes = ? WHERE id = ?",
                 (name, rel, notes_clean, member_id),
             )
+            if name != existing["name"]:
+                conn.execute(
+                    "UPDATE events SET member_name = ?, summary = REPLACE(summary, ?, ?) WHERE member_id = ?",
+                    (name, existing["name"], name, member_id),
+                )
         updated = self.get_member(member_id)
         if updated:
             updated.pop("embeddings", None)

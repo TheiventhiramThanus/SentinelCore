@@ -50,6 +50,7 @@ def create_app(
     db = SentinelDatabase(cfg.db_path)
     auth_mgr = AuthManager(db, cfg.admin_username, cfg.admin_password)
     vision = VisionEngine(cfg.faces_dir, cfg.evidence_dir)
+    vision.upgrade_legacy_member_embeddings(db)
     sync_engine = OfflineSyncEngine(cfg, db)
     monitor = SecurityMonitor(
         db=db,

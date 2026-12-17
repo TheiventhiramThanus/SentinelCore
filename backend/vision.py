@@ -46,18 +46,24 @@ def l2_normalize(vec: list[float]) -> list[float]:
 
 
 def cosine_similarity(a: list[float], b: list[float]) -> float:
+    """Signed cosine similarity in [-1.0, 1.0]."""
     if not a or not b or len(a) != len(b):
-        return 0.0
+        return -1.0
     dot = sum(x * y for x, y in zip(a, b))
     na = math.sqrt(sum(x * x for x in a))
     nb = math.sqrt(sum(y * y for y in b))
     if na <= 1e-12 or nb <= 1e-12:
-        return 0.0
-    return max(0.0, min(1.0, dot / (na * nb)))
+        return -1.0
+    return max(-1.0, min(1.0, dot / (na * nb)))
 
 
 class VisionEngine:
-    """Local OpenCV face detection + DeepFace (or OpenCV fallback) facial embedding engine."""
+    """
+    Local facial detection & recognition engine:
+    - Detection: OpenCV YuNet neural detector (with 5-point landmarks) -> DeepFace -> Haar -> YCrCb
+    - Recognition: DeepFace (if installed) -> OpenCV SFace neural recognizer (99.6% LFW) ->
+                   zero-mean normalized local gradient fallback.
+    """
 
     def __init__(self, faces_dir: Path, evidence_dir: Path) -> None:
         self.faces_dir = faces_dir
@@ -66,13 +72,23 @@ class VisionEngine:
         self.avg_latency_ms: float = 0.0
         self._cascade: Any = None
         self._yunet: Any = None
+        self._sface: Any = None
 
-        yunet_model = self.faces_dir.parent / "models" / "face_detection_yunet_2023mar.onnx"
-        if yunet_model.exists() and hasattr(cv2, "FaceDetectorYN_create"):
+        models_dir = self.faces_dir.parent / "models"
+        yunet_model = models_dir / "face_detection_yunet_2023mar.onnx"
+        sface_model = models_dir / "face_recognition_sface_2021dec.onnx"
+
+        if yunet_model.exists() and yunet_model.stat().st_size > 100_000 and hasattr(cv2, "FaceDetectorYN_create"):
             try:
-                self._yunet = cv2.FaceDetectorYN_create(str(yunet_model), "", (320, 320), 0.75, 0.3, 5000)
+                self._yunet = cv2.FaceDetectorYN_create(str(yunet_model), "", (320, 320), 0.72, 0.3, 5000)
             except Exception:
                 self._yunet = None
+
+        if sface_model.exists() and sface_model.stat().st_size > 1_000_000 and hasattr(cv2, "FaceRecognizerSF_create"):
+            try:
+                self._sface = cv2.FaceRecognizerSF_create(str(sface_model), "")
+            except Exception:
+                self._sface = None
 
         if hasattr(cv2, "CascadeClassifier") and hasattr(cv2, "data"):
             cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
@@ -80,64 +96,71 @@ class VisionEngine:
                 self._cascade = cv2.CascadeClassifier(cascade_path)
 
     @property
-    def engine_label(self) -> str:
-        return "OpenCV + DeepFace" if HAS_DEEPFACE else "OpenCV Local Engine (DeepFace ready)"
+    def using_sface(self) -> bool:
+        return (not HAS_DEEPFACE) and (self._sface is not None)
 
-    def detect_faces(self, bgr: np.ndarray) -> list[tuple[int, int, int, int]]:
+    @property
+    def engine_label(self) -> str:
+        if HAS_DEEPFACE:
+            return "OpenCV + DeepFace"
+        if self._sface is not None and self._yunet is not None:
+            return "OpenCV YuNet + SFace Neural Engine"
+        if self._sface is not None:
+            return "OpenCV SFace Neural Engine"
+        return "OpenCV Local Engine (Zero-Mean Descriptor)"
+
+    def detect_faces_detailed(self, bgr: np.ndarray) -> list[dict[str, Any]]:
+        """Returns list of {'box': (x, y, w, h), 'raw_face': np.ndarray | None}."""
         ih, iw = bgr.shape[:2]
         if ih < 32 or iw < 32:
             return []
 
-        # 1. DeepFace neural detector when installed
-        if HAS_DEEPFACE and DeepFace is not None:
-            try:
-                extracted = DeepFace.extract_faces(
-                    img_path=bgr,
-                    enforce_detection=True,
-                )
-                boxes: list[tuple[int, int, int, int]] = []
-                for item in extracted:
-                    area = item.get("facial_area", {})
-                    w, h = int(area.get("w", 0)), int(area.get("h", 0))
-                    if w >= 36 and h >= 36:
-                        boxes.append((int(area.get("x", 0)), int(area.get("y", 0)), w, h))
-                if boxes:
-                    boxes.sort(key=lambda r: r[2] * r[3], reverse=True)
-                    return boxes
-            except Exception:
-                pass
-
-        # 2. OpenCV 5 YuNet ONNX detector when local ONNX weights are present
+        # 1. OpenCV YuNet neural detector (fast, multi-face, provides 5-point landmarks for alignment)
         if self._yunet is not None:
             with self._lock:
                 self._yunet.setInputSize((iw, ih))
                 _, faces = self._yunet.detect(bgr)
             if faces is not None and len(faces) > 0:
-                yboxes = [
-                    (max(0, int(f[0])), max(0, int(f[1])), int(f[2]), int(f[3]))
-                    for f in faces
-                    if int(f[2]) >= 36 and int(f[3]) >= 36
-                ]
-                yboxes.sort(key=lambda r: r[2] * r[3], reverse=True)
-                return yboxes
+                results: list[dict[str, Any]] = []
+                for f in faces:
+                    x, y, w, h = max(0, int(f[0])), max(0, int(f[1])), int(f[2]), int(f[3])
+                    if w >= 32 and h >= 32:
+                        results.append({"box": (x, y, w, h), "raw_face": f})
+                results.sort(key=lambda d: d["box"][2] * d["box"][3], reverse=True)
+                return results
+            # When YuNet is active and finds 0 faces, trust it (don't fall back to noisy skin blobs)
+            return []
+
+        # 2. DeepFace neural detector when installed
+        if HAS_DEEPFACE and DeepFace is not None:
+            try:
+                extracted = DeepFace.extract_faces(img_path=bgr, enforce_detection=True)
+                d_res: list[dict[str, Any]] = []
+                for item in extracted:
+                    area = item.get("facial_area", {})
+                    w, h = int(area.get("w", 0)), int(area.get("h", 0))
+                    if w >= 36 and h >= 36:
+                        d_res.append(
+                            {"box": (int(area.get("x", 0)), int(area.get("y", 0)), w, h), "raw_face": None}
+                        )
+                if d_res:
+                    d_res.sort(key=lambda d: d["box"][2] * d["box"][3], reverse=True)
+                    return d_res
+            except Exception:
+                pass
 
         # 3. OpenCV 4 Haar Cascade detector when available
         if self._cascade is not None:
             gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
             gray = cv2.equalizeHist(gray)
             with self._lock:
-                rects = self._cascade.detectMultiScale(
-                    gray,
-                    scaleFactor=1.12,
-                    minNeighbors=5,
-                    minSize=(48, 48),
-                )
+                rects = self._cascade.detectMultiScale(gray, scaleFactor=1.12, minNeighbors=5, minSize=(48, 48))
             if rects is not None and len(rects) > 0:
-                cboxes = [(int(x), int(y), int(w), int(h)) for (x, y, w, h) in rects]
-                cboxes.sort(key=lambda r: r[2] * r[3], reverse=True)
-                return cboxes
+                c_res = [{"box": (int(x), int(y), int(w), int(h)), "raw_face": None} for (x, y, w, h) in rects]
+                c_res.sort(key=lambda d: d["box"][2] * d["box"][3], reverse=True)
+                return c_res
 
-        # 4. Zero-dependency OpenCV 5 YCrCb skin + aspect-ratio face region detector
+        # 4. Zero-dependency fallback detector (used only when no ONNX/Haar model is present)
         ycrcb = cv2.cvtColor(bgr, cv2.COLOR_BGR2YCrCb)
         mask = cv2.inRange(ycrcb, np.array([40, 133, 77], dtype=np.uint8), np.array([255, 173, 127], dtype=np.uint8))
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
@@ -146,17 +169,28 @@ class VisionEngine:
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         min_area = max(2304, int(iw * ih * 0.02))
         max_area = int(iw * ih * 0.65)
-        sboxes: list[tuple[int, int, int, int]] = []
+        s_res: list[dict[str, Any]] = []
         for cnt in contours:
             x, y, w, h = cv2.boundingRect(cnt)
             area = w * h
             aspect = h / float(max(1, w))
             if min_area <= area <= max_area and 0.85 <= aspect <= 1.95:
-                sboxes.append((int(x), int(y), int(w), int(h)))
-        sboxes.sort(key=lambda r: r[2] * r[3], reverse=True)
-        return sboxes[:3]
+                s_res.append({"box": (int(x), int(y), int(w), int(h)), "raw_face": None})
+        s_res.sort(key=lambda d: d["box"][2] * d["box"][3], reverse=True)
+        return s_res[:4]
 
-    def compute_embedding(self, face_bgr: np.ndarray, model_name: str = "Facenet512") -> list[float]:
+    def detect_faces(self, bgr: np.ndarray) -> list[tuple[int, int, int, int]]:
+        return [d["box"] for d in self.detect_faces_detailed(bgr)]
+
+    def compute_embedding(
+        self,
+        face_bgr: np.ndarray,
+        model_name: str = "Facenet512",
+        *,
+        full_frame: np.ndarray | None = None,
+        raw_face: Any = None,
+    ) -> list[float]:
+        # 1. DeepFace neural embedding when installed
         if HAS_DEEPFACE and DeepFace is not None:
             try:
                 reps = DeepFace.represent(
@@ -170,16 +204,32 @@ class VisionEngine:
             except Exception:
                 pass
 
-        # Deterministic local OpenCV 128-D normalized spatial + gradient face descriptor
+        # 2. OpenCV SFace 128-D deep neural face recognition embedding
+        if self._sface is not None:
+            try:
+                with self._lock:
+                    if full_frame is not None and raw_face is not None:
+                        aligned = self._sface.alignCrop(full_frame, raw_face)
+                    else:
+                        aligned = cv2.resize(face_bgr, (112, 112), interpolation=cv2.INTER_AREA)
+                    feat = self._sface.feature(aligned)
+                return l2_normalize([float(v) for v in feat.flatten().tolist()])
+            except Exception:
+                pass
+
+        # 3. Zero-mean centered local descriptor fallback (prevents all-positive false matches!)
         gray = cv2.cvtColor(face_bgr, cv2.COLOR_BGR2GRAY)
         clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4))
         eq = clahe.apply(cv2.resize(gray, (64, 64), interpolation=cv2.INTER_AREA))
         small = cv2.resize(eq, (8, 8), interpolation=cv2.INTER_AREA).astype(np.float32).flatten()
+        small = (small - float(np.mean(small))) / (float(np.std(small)) + 1e-5)
         gx = cv2.Sobel(eq, cv2.CV_32F, 1, 0, ksize=3)
         gy = cv2.Sobel(eq, cv2.CV_32F, 0, 1, ksize=3)
-        mag = cv2.magnitude(gx, gy)
-        mag_grid = cv2.resize(mag, (8, 8), interpolation=cv2.INTER_AREA).flatten()
-        vec = np.concatenate([small / 255.0, mag_grid / (float(np.max(mag_grid)) + 1e-5)])
+        gx_grid = cv2.resize(gx, (8, 8), interpolation=cv2.INTER_AREA).flatten()
+        gy_grid = cv2.resize(gy, (8, 8), interpolation=cv2.INTER_AREA).flatten()
+        gx_grid = (gx_grid - float(np.mean(gx_grid))) / (float(np.std(gx_grid)) + 1e-5)
+        gy_grid = (gy_grid - float(np.mean(gy_grid))) / (float(np.std(gy_grid)) + 1e-5)
+        vec = np.concatenate([small, gx_grid, gy_grid])
         return l2_normalize([float(v) for v in vec.tolist()])
 
     def extract_enrollment_sample(
@@ -189,12 +239,13 @@ class VisionEngine:
         sample_idx: int,
         model_name: str = "Facenet512",
     ) -> list[float]:
-        boxes = self.detect_faces(bgr)
-        if boxes:
-            x, y, w, h = boxes[0]
+        detailed = self.detect_faces_detailed(bgr)
+        raw_face = None
+        if detailed:
+            x, y, w, h = detailed[0]["box"]
+            raw_face = detailed[0]["raw_face"]
             crop = bgr[max(0, y) : y + h, max(0, x) : x + w]
         else:
-            # Center crop when pre-cropped sample or simulated frame is submitted
             ih, iw = bgr.shape[:2]
             cx, cy = iw // 4, ih // 6
             crop = bgr[cy : ih - cy, cx : iw - cx]
@@ -203,8 +254,66 @@ class VisionEngine:
 
         member_folder = self.faces_dir / member_id
         member_folder.mkdir(parents=True, exist_ok=True)
+        # Save aligned 112x112 crop when SFace + YuNet landmarks are available so re-embedding stays accurate
+        if self._sface is not None and raw_face is not None:
+            try:
+                with self._lock:
+                    aligned = self._sface.alignCrop(bgr, raw_face)
+                cv2.imwrite(str(member_folder / f"sample_{sample_idx:02d}.jpg"), aligned)
+                return self.compute_embedding(aligned, model_name=model_name)
+            except Exception:
+                pass
+
         cv2.imwrite(str(member_folder / f"sample_{sample_idx:02d}.jpg"), crop)
-        return self.compute_embedding(crop, model_name=model_name)
+        return self.compute_embedding(crop, model_name=model_name, full_frame=bgr, raw_face=raw_face)
+
+    def upgrade_legacy_member_embeddings(self, db: SentinelDatabase) -> int:
+        """
+        Re-computes embeddings from saved local face crops (`backend/data/faces/<id>/*.jpg`)
+        whenever a member's stored embeddings were generated by the legacy all-positive fallback
+        (all values >= 0) or have a mismatched vector length.
+        """
+        members = db.list_members(include_embeddings=True)
+        upgraded = 0
+        model_name = str(db.get_settings()["ai"].get("model", "Facenet512"))
+        target_len = 512 if HAS_DEEPFACE else (128 if self._sface is not None else 192)
+
+        for m in members:
+            embs: list[list[float]] = m.get("embeddings", [])
+            needs_upgrade = False
+            if not embs:
+                needs_upgrade = True
+            else:
+                first = embs[0]
+                all_non_negative = all(v >= 0.0 for v in first)
+                if all_non_negative or len(first) != target_len:
+                    needs_upgrade = True
+
+            if not needs_upgrade:
+                continue
+
+            member_folder = self.faces_dir / str(m["id"])
+            crop_files = sorted(member_folder.glob("*.jpg"))
+            if not crop_files:
+                continue
+
+            new_embs: list[list[float]] = []
+            for fpath in crop_files:
+                img = cv2.imread(str(fpath))
+                if img is None:
+                    continue
+                new_embs.append(self.compute_embedding(img, model_name=model_name))
+
+            if new_embs:
+                with db.connect() as conn:
+                    import json
+
+                    conn.execute(
+                        "UPDATE members SET sample_count = ?, embeddings_json = ? WHERE id = ?",
+                        (len(new_embs), json.dumps(new_embs), m["id"]),
+                    )
+                upgraded += 1
+        return upgraded
 
     def save_evidence_snapshot(
         self,
@@ -268,8 +377,9 @@ class VisionEngine:
 
 class SecurityMonitor:
     """
-    Coordinates live facial recognition, intrusion confirmation windows,
-    local siren alarm state, evidence capture, and SQLite event logging.
+    Coordinates live facial recognition, multi-face unique identity assignment,
+    intrusion confirmation windows, local siren alarm state, evidence capture,
+    and SQLite event logging.
     """
 
     def __init__(
@@ -315,7 +425,7 @@ class SecurityMonitor:
     def status(self) -> dict[str, Any]:
         cfg = self.db.get_settings()
         return {
-            "cameraName": cfg["general"].get("cameraName", "CAM-01 · Front Door"),
+            "cameraName": cfg["general"].get("cameraName", "CAM 01 · Main Entrance"),
             "connected": self.monitoring or self.opencv_camera_open,
             "opencvHardwareActive": self.opencv_camera_open,
             "monitoring": self.monitoring,
@@ -395,21 +505,77 @@ class SecurityMonitor:
         except Exception:
             pass
 
+    def _effective_thresholds(self, ui_threshold: float) -> tuple[float, float]:
+        """Maps the UI slider (0.50..0.95) to calibrated cosine thresholds for the active engine."""
+        if self.vision.using_sface:
+            # OpenCV SFace official same-person cosine threshold is 0.363; default 0.72 -> ~0.40
+            known_th = 0.30 + max(0.0, ui_threshold - 0.50) * 0.45
+            uncertain_th = max(0.26, known_th - 0.08)
+            return known_th, uncertain_th
+        return ui_threshold, max(0.45, ui_threshold - 0.16)
+
+    def _score_to_display_pct(self, raw_score: float) -> int:
+        if self.vision.using_sface:
+            # Map SFace cosine [-0.1..0.75] smoothly to [5..99]%
+            pct = int(round((raw_score + 0.12) * 115.0))
+            return max(5, min(99, pct))
+        return max(0, min(99, int(round(max(0.0, raw_score) * 100))))
+
     def analyze_bgr_frame(self, bgr: np.ndarray) -> dict[str, Any]:
         t0 = time.perf_counter()
         self.monitoring = True
         cfg = self.db.get_settings()
         model_name = str(cfg["ai"].get("model", "Facenet512"))
-        threshold = float(cfg["ai"].get("threshold", 0.72))
-        uncertain_floor = max(0.45, threshold - 0.18)
+        ui_threshold = float(cfg["ai"].get("threshold", 0.72))
+        known_th, uncertain_floor = self._effective_thresholds(ui_threshold)
         confirm_sec = float(cfg["ai"].get("confirmationSeconds", 3))
         cooldown_sec = float(cfg["ai"].get("cooldownSeconds", 30))
-        camera_name = str(cfg["general"].get("cameraName", "CAM-01 · Front Door"))
+        camera_name = str(cfg["general"].get("cameraName", "CAM 01 · Main Entrance"))
         auto_evidence = bool(cfg["security"].get("autoEvidenceCapture", True))
 
         ih, iw = bgr.shape[:2]
-        rects = self.vision.detect_faces(bgr)
+        detected = self.vision.detect_faces_detailed(bgr)[:6]
         enrolled_members = self.db.list_members(include_embeddings=True)
+
+        # Compute embeddings and pairwise scores for EVERY detected face in this frame
+        face_scores: list[dict[str, float]] = []
+        member_by_id = {str(m["id"]): m for m in enrolled_members}
+        for det in detected:
+            x, y, w, h = det["box"]
+            crop = bgr[max(0, y) : y + h, max(0, x) : x + w]
+            emb = self.vision.compute_embedding(
+                crop,
+                model_name=model_name,
+                full_frame=bgr,
+                raw_face=det["raw_face"],
+            )
+            scores_for_face: dict[str, float] = {}
+            for m in enrolled_members:
+                mid = str(m["id"])
+                best_m = -1.0
+                for sample_emb in m.get("embeddings", []):
+                    s = cosine_similarity(emb, sample_emb)
+                    if s > best_m:
+                        best_m = s
+                scores_for_face[mid] = best_m
+            face_scores.append(scores_for_face)
+
+        # Greedy unique-member-per-frame assignment:
+        # One enrolled person CANNOT simultaneously match two different faces in the same frame!
+        candidate_pairs: list[tuple[float, int, str]] = []
+        for f_idx, s_map in enumerate(face_scores):
+            for mid, score in s_map.items():
+                if score >= known_th:
+                    candidate_pairs.append((score, f_idx, mid))
+        candidate_pairs.sort(key=lambda t: t[0], reverse=True)
+
+        assigned_face_to_member: dict[int, tuple[str, float]] = {}
+        used_members: set[str] = set()
+        for score, f_idx, mid in candidate_pairs:
+            if f_idx in assigned_face_to_member or mid in used_members:
+                continue
+            assigned_face_to_member[f_idx] = (mid, score)
+            used_members.add(mid)
 
         boxes_out: list[dict[str, Any]] = []
         primary_state = "none"
@@ -417,36 +583,41 @@ class SecurityMonitor:
         primary_member_name: str | None = None
         primary_conf: int | None = None
 
-        for (x, y, w, h) in rects[:4]:
-            crop = bgr[max(0, y) : y + h, max(0, x) : x + w]
-            emb = self.vision.compute_embedding(crop, model_name=model_name)
-
-            best_score = 0.0
-            best_member: dict[str, Any] | None = None
-            for m in enrolled_members:
-                for sample_emb in m.get("embeddings", []):
-                    score = cosine_similarity(emb, sample_emb)
-                    if score > best_score:
-                        best_score = score
-                        best_member = m
-
-            conf_pct = int(round(best_score * 100))
-            if best_member is not None and best_score >= threshold:
+        for f_idx, det in enumerate(detected):
+            x, y, w, h = det["box"]
+            if f_idx in assigned_face_to_member:
+                mid, score = assigned_face_to_member[f_idx]
+                member_obj = member_by_id[mid]
+                conf_pct = self._score_to_display_pct(score)
                 state = "known"
-                label = f"{best_member['name']} · {conf_pct}%"
-                m_id = str(best_member["id"])
-                m_name = str(best_member["name"])
-            elif best_member is not None and best_score >= uncertain_floor:
-                state = "uncertain"
-                label = f"Uncertain ({best_member['name']}?) · {conf_pct}%"
-                m_id = None
-                m_name = None
+                label = f"{member_obj['name']} · {conf_pct}%"
+                m_id: str | None = mid
+                m_name: str | None = str(member_obj["name"])
             else:
-                state = "unknown"
-                conf_pct = conf_pct if enrolled_members else 35
-                label = f"Unknown · {conf_pct}%"
-                m_id = None
-                m_name = None
+                # Only compare against UNASSIGNED members so a bystander next to a known member
+                # never inherits the known member's identity!
+                best_unassigned_score = -1.0
+                best_unassigned_name: str | None = None
+                for mid, score in face_scores[f_idx].items():
+                    if mid in used_members:
+                        continue
+                    if score > best_unassigned_score:
+                        best_unassigned_score = score
+                        best_unassigned_name = str(member_by_id[mid]["name"])
+
+                if best_unassigned_name is not None and best_unassigned_score >= uncertain_floor:
+                    conf_pct = self._score_to_display_pct(best_unassigned_score)
+                    state = "uncertain"
+                    label = f"Uncertain ({best_unassigned_name}?) · {conf_pct}%"
+                    m_id = None
+                    m_name = None
+                else:
+                    raw_for_pct = best_unassigned_score if best_unassigned_score > -0.9 else 0.1
+                    conf_pct = self._score_to_display_pct(raw_for_pct) if enrolled_members else 35
+                    state = "unknown"
+                    label = f"Unknown · {conf_pct}%"
+                    m_id = None
+                    m_name = None
 
             boxes_out.append(
                 {
@@ -478,7 +649,6 @@ class SecurityMonitor:
             if self._unknown_since is None:
                 self._unknown_since = now_ep
             elapsed_unknown = now_ep - self._unknown_since
-            # Trigger once confirmation window is met (or immediately if confirm_sec <= 0.5)
             if elapsed_unknown >= max(0.0, confirm_sec) and (
                 now_ep - self._last_intrusion_alert_ep >= cooldown_sec
             ):
